@@ -265,15 +265,17 @@ class Layout:
 
 # ---------- 全屏播放 ----------
 
-def _dpi_aware():
-    # 不声明 DPI 感知时，Windows 缩放会把画面插值拉伸，二维码边缘发虚
+def _win32_setup():
     if sys.platform != "win32":
         return
     import ctypes
+    # 不声明 DPI 感知时，Windows 缩放会把画面插值拉伸，二维码边缘发虚
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(2)
     except (AttributeError, OSError):
         ctypes.windll.user32.SetProcessDPIAware()
+    # 长时间播放期间阻止息屏/休眠：ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+    ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x1 | 0x2)
 
 
 _worker = {}
@@ -291,7 +293,7 @@ def _worker_render(seq: int) -> bytes:
 
 
 def play(container: bytes, layout: Layout, fps: float, start: int):
-    _dpi_aware()
+    _win32_setup()
     import tkinter as tk
     from collections import deque
     from concurrent.futures import ProcessPoolExecutor
@@ -380,6 +382,10 @@ def main(argv=None):
     ap.add_argument("--start", type=int, default=0, help="从第几个包开始播；补录时填上次退出时显示的包数，只播新的修复包")
     args = ap.parse_args(argv)
     cols, rows = (int(x) for x in args.grid.lower().split("x"))
+    try:
+        import tkinter  # noqa: F401
+    except ImportError:
+        raise SystemExit("当前 Python 没有 tkinter：请用 python.org 的安装包重装，并勾选 tcl/tk and IDLE")
 
     items = collect_files(args.paths)
     print(f"打包 {len(items)} 个文件：")

@@ -56,11 +56,14 @@ class Stream:
         self.segs = -(-self.k // qrsend.SEGMENT_BLOCKS)
         self.segments = [Segment((self.k - s + self.segs - 1) // self.segs) for s in range(self.segs)]
         self.seen = set()
+        self.lo = self.hi = None
 
     def add(self, seq: int, value: int):
         if seq in self.seen:
             return
         self.seen.add(seq)
+        self.lo = seq if self.lo is None else min(self.lo, seq)
+        self.hi = seq if self.hi is None else max(self.hi, seq)
         if seq < self.k:
             s, mask = seq % self.segs, 1 << (seq // self.segs)
         else:
@@ -162,6 +165,10 @@ def main(argv=None):
         if rx.done:
             break
 
+    for key, st in rx.streams.items():
+        span = st.hi - st.lo + 1
+        print(f"会话 {key[0]:08X}：收到 {len(st.seen)} 个不同的包，序号 {st.lo}~{st.hi}，"
+              f"估计丢包 {1 - len(st.seen) / span:.0%}（丢包很低可以调高 --fps 或 --qr-version 提速）")
     finished = [st for st in rx.streams.values() if st.done]
     if not finished:
         for key, st in rx.streams.items():

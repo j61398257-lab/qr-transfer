@@ -26,6 +26,8 @@ PROTOCOL_VERSION = 1
 # 修复包只在一个分段内做线性组合，把接收端解方程的规模限制在 1024 元以内
 SEGMENT_BLOCKS = 1024
 QUIET = 4
+# 载荷经过压缩/异或/Base45 已接近随机，挑选掩码没有收益，固定掩码可省掉约 3/4 的生成时间
+QR_MASK = 0
 HEADER = struct.Struct(">BIHQI")  # 协议版本, 会话号, 块大小, 数据总长, 包序号
 CRC = struct.Struct(">I")
 OVERHEAD = HEADER.size + CRC.size
@@ -80,6 +82,10 @@ def fmt_size(n: float) -> str:
         if n < 1024 or unit == "GB":
             return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
         n /= 1024
+
+
+def fmt_duration(sec: float) -> str:
+    return f"{sec:.0f} 秒" if sec < 90 else f"{sec / 60:.1f} 分钟"
 
 
 def collect_files(paths):
@@ -222,7 +228,7 @@ def qr_capacity(version: int, ecc: str) -> int:
     while lo < hi:
         mid = (lo + hi + 1) // 2
         try:
-            segno.make_qr("A" * mid, version=version, error=ecc, mode="alphanumeric", boost_error=False)
+            segno.make_qr("A" * mid, version=version, error=ecc, mode="alphanumeric", mask=QR_MASK, boost_error=False)
             lo = mid
         except segno.DataOverflowError:
             hi = mid - 1
@@ -244,8 +250,8 @@ class Layout:
 
     def render(self, packets) -> bytes:
         """把一屏的包画成灰度图：每个模块 1 像素，0 为黑、255 为白。"""
-        mats = [segno.make_qr(b45encode(p), version=self.version, error=self.ecc,
-                              mode="alphanumeric", boost_error=False).matrix for p in packets]
+        mats = [segno.make_qr(b45encode(p), version=self.version, error=self.ecc, mode="alphanumeric",
+                              mask=QR_MASK, boost_error=False).matrix for p in packets]
         white, quiet = b"\xff" * self.width, b"\xff" * QUIET
         out = []
         for r in range(self.rows):
@@ -270,10 +276,27 @@ def _dpi_aware():
         ctypes.windll.user32.SetProcessDPIAware()
 
 
-def play(enc: Encoder, layout: Layout, fps: float, start: int):
+_worker = {}
+
+
+def _worker_init(container: bytes, version: int, ecc: str, cols: int, rows: int):
+    layout = Layout(version, ecc, cols, rows)
+    _worker.update(layout=layout, enc=Encoder(container, layout.block_size),
+                   header=b"P5 %d %d 255\n" % (layout.width, layout.height))
+
+
+def _worker_render(seq: int) -> bytes:
+    layout, enc = _worker["layout"], _worker["enc"]
+    return _worker["header"] + layout.render([enc.packet(s) for s in range(seq, seq + layout.per_frame)])
+
+
+def play(container: bytes, layout: Layout, fps: float, start: int):
     _dpi_aware()
     import tkinter as tk
+    from collections import deque
+    from concurrent.futures import ProcessPoolExecutor
 
+    enc = Encoder(container, layout.block_size)
     root = tk.Tk()
     root.title("qrsend")
     root.configure(bg="white", cursor="none")
@@ -293,29 +316,37 @@ def play(enc: Encoder, layout: Layout, fps: float, start: int):
     status = tk.Label(root, bg="white", fg="#555", font=("Microsoft YaHei", 11), anchor="w", padx=12)
     status.pack(fill="x")
 
-    pgm_header = b"P5 %d %d 255\n" % (layout.width, layout.height)
+    # 二维码生成是纯 Python 计算，放到多个进程里并行，主线程只管按节拍换画面
+    workers = max(1, min(4, (os.cpu_count() or 2) - 1))
+    pool = ProcessPoolExecutor(workers, initializer=_worker_init,
+                               initargs=(container, layout.version, layout.ecc, layout.cols, layout.rows))
+    queue = deque()
     period = 1.0 / fps
-    st = {"seq": start, "paused": False, "due": time.perf_counter(), "status_at": 0.0}
+    st = {"seq": start, "next": start, "paused": False, "due": time.perf_counter(), "status_at": 0.0, "frames": 0}
 
-    def render(seq):
-        return pgm_header + layout.render([enc.packet(s) for s in range(seq, seq + layout.per_frame)])
+    def submit():
+        queue.append(pool.submit(_worker_render, st["next"]))
+        st["next"] += layout.per_frame
 
-    pending = [render(start)]
+    for _ in range(workers * 3):
+        submit()
 
     def tick():
         now = time.perf_counter()
         if not st["paused"]:
-            small.configure(data=pending[0])
+            small.configure(data=queue.popleft().result())
             big.tk.call(big, "copy", small, "-zoom", scale, scale)
+            submit()
             st["seq"] += layout.per_frame
-            pending[0] = render(st["seq"])
-        if now - st["status_at"] > 0.5:
+            st["frames"] += 1
+        if now - st["status_at"] > 1:
             sent = st["seq"] - start
+            actual = st["frames"] / (now - st["status_at"]) if st["status_at"] else 0
             status.configure(text=(
                 f"会话 {enc.session:08X}    已播放 {sent} 包 / 源块 {enc.k}（{sent / enc.k:.0%}）"
-                f"    {fps:g} 屏/秒 × {layout.per_frame} 码    建议录到 130% 以上    "
+                f"    实际 {actual:.1f} 屏/秒 × {layout.per_frame} 码    建议录到 130% 以上    "
                 + ("【已暂停】空格继续" if st["paused"] else "空格 暂停    Esc 退出")))
-            st["status_at"] = now
+            st["status_at"], st["frames"] = now, 0
         st["due"] += period
         delay = st["due"] - time.perf_counter()
         if delay < 0:
@@ -330,7 +361,12 @@ def play(enc: Encoder, layout: Layout, fps: float, start: int):
     root.bind("<Escape>", lambda _: root.destroy())
     root.bind("<space>", toggle)
     root.after(200, tick)
-    root.mainloop()
+    try:
+        root.mainloop()
+    finally:
+        for f in queue:
+            f.cancel()
+        pool.shutdown()
     return st["seq"]
 
 
@@ -356,8 +392,8 @@ def main(argv=None):
     print(f"原始 {fmt_size(raw_total)} -> 打包后 {fmt_size(len(container))}（会话 {enc.session:08X}）")
     print(f"二维码 v{args.qr_version}-{args.ecc}，每屏 {layout.per_frame} 个，每个装 {layout.block_size} 字节，"
           f"{args.fps:g} 屏/秒，约 {fmt_size(rate)}/s")
-    print(f"共 {enc.k} 个源块，不丢帧约 {enc.k / layout.per_frame / args.fps / 60:.1f} 分钟；建议录到进度 130% 以上")
-    last = play(enc, layout, args.fps, args.start)
+    print(f"共 {enc.k} 个源块，不丢帧约 {fmt_duration(enc.k / layout.per_frame / args.fps)}；建议录到进度 130% 以上")
+    last = play(container, layout, args.fps, args.start)
     print(f"已播放到第 {last} 个包；如需补录：python qrsend.py ... --start {last}")
 
 

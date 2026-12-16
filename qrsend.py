@@ -302,7 +302,7 @@ def _url_image(url: str):
     return tk.PhotoImage(data=base64.b64encode(buf.getvalue()).decode("ascii"))
 
 
-def play(container: bytes, layout: Layout, fps: float, start: int, hint: str = ""):
+def play(container: bytes, layout: Layout, fps: float, start: int, hint: str = "", note: str = ""):
     _win32_setup()
     import tkinter as tk
     from collections import deque
@@ -352,6 +352,7 @@ def play(container: bytes, layout: Layout, fps: float, start: int, hint: str = "
         except tk.TclError:
             pass
         tk.Label(cover, text=(
+            (note + "\n" if note else "") +
             "若提示不安全：点「高级」再点「继续前往」，然后允许摄像头。不要用微信。\n"
             f"第二步    回到这里按空格。手机对准屏幕上的 {layout.per_frame} 个二维码，直到手机显示完成。"),
                  bg="white", font=("Microsoft YaHei", 16), justify="center").pack(pady=8)
@@ -417,7 +418,8 @@ def main(argv=None):
     ap.add_argument("--grid", default="2x1", help="每屏二维码数量，列x行（默认 2x1）")
     ap.add_argument("--fps", type=float, default=10, help="每秒切换几屏（默认 10）")
     ap.add_argument("--start", type=int, default=0, help="从第几个包开始播；补录时填上次退出时显示的包数，只播新的修复包")
-    ap.add_argument("--hint", default="", help="开播前显示的提示。有内容时先展示说明，按空格才开始播放")
+    ap.add_argument("--hint", default="", help="开播前显示的网址。有内容时先展示说明，按空格才开始播放")
+    ap.add_argument("--note", default="", help="开播说明里额外的一行，例如要连接的 WiFi")
     args = ap.parse_args(argv)
     cols, rows = (int(x) for x in args.grid.lower().split("x"))
     try:
@@ -437,7 +439,7 @@ def main(argv=None):
     print(f"二维码 v{args.qr_version}-{args.ecc}，每屏 {layout.per_frame} 个，每个装 {layout.block_size} 字节，"
           f"{args.fps:g} 屏/秒，约 {fmt_size(rate)}/s")
     print(f"共 {enc.k} 个源块，不丢帧约 {fmt_duration(enc.k / layout.per_frame / args.fps)}；建议录到进度 130% 以上")
-    last = play(container, layout, args.fps, args.start, args.hint)
+    last = play(container, layout, args.fps, args.start, args.hint, args.note)
     print(f"已播放到第 {last} 个包；如需补录：python qrsend.py ... --start {last}")
 
 

@@ -2,5 +2,6 @@
 __pycache__/
 .pytest_cache/
 received/
+.certs/
 *.mp4
 *.mov

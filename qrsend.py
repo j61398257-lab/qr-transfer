@@ -292,7 +292,17 @@ def _worker_render(seq: int) -> bytes:
     return _worker["header"] + layout.render([enc.packet(s) for s in range(seq, seq + layout.per_frame)])
 
 
-def play(container: bytes, layout: Layout, fps: float, start: int):
+def _url_image(url: str):
+    import base64
+    import io
+    import tkinter as tk
+
+    buf = io.BytesIO()
+    segno.make(url, error="m").save(buf, kind="png", scale=16, border=2)
+    return tk.PhotoImage(data=base64.b64encode(buf.getvalue()).decode("ascii"))
+
+
+def play(container: bytes, layout: Layout, fps: float, start: int, hint: str = ""):
     _win32_setup()
     import tkinter as tk
     from collections import deque
@@ -304,7 +314,7 @@ def play(container: bytes, layout: Layout, fps: float, start: int):
     root.configure(bg="white", cursor="none")
     root.attributes("-fullscreen", True)
     sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-    bar = 36
+    bar = 78 if hint else 36
     scale = min(sw // layout.width, (sh - bar) // layout.height)
     if scale < 2:
         root.destroy()
@@ -317,6 +327,8 @@ def play(container: bytes, layout: Layout, fps: float, start: int):
     canvas.create_image(sw // 2, (sh - bar) // 2, image=big)
     status = tk.Label(root, bg="white", fg="#555", font=("Microsoft YaHei", 11), anchor="w", padx=12)
     status.pack(fill="x")
+    if hint:
+        tk.Label(root, text=hint, bg="white", fg="#111", font=("Microsoft YaHei", 16), anchor="w", padx=12).pack(fill="x")
 
     # 二维码生成是纯 Python 计算，放到多个进程里并行，主线程只管按节拍换画面
     workers = max(1, min(4, (os.cpu_count() or 2) - 1))
@@ -324,7 +336,26 @@ def play(container: bytes, layout: Layout, fps: float, start: int):
                                initargs=(container, layout.version, layout.ecc, layout.cols, layout.rows))
     queue = deque()
     period = 1.0 / fps
-    st = {"seq": start, "next": start, "paused": False, "due": time.perf_counter(), "status_at": 0.0, "frames": 0}
+    st = {"seq": start, "next": start, "paused": bool(hint), "due": time.perf_counter(), "status_at": 0.0, "frames": 0}
+    overlay = []
+    if hint:
+        cover = tk.Frame(root, bg="white")
+        cover.place(relx=0, rely=0, relwidth=1, relheight=1)
+        tk.Label(cover, text="第一步    用手机 Chrome 扫这个码打开网页", bg="white",
+                 font=("Microsoft YaHei", 22)).pack(pady=(48, 8))
+        tk.Label(cover, text=hint, bg="white", fg="#0b57d0", font=("Consolas", 22)).pack()
+        try:
+            image = _url_image(hint)
+            shot = tk.Label(cover, image=image, bg="white")
+            shot.image = image
+            shot.pack(pady=12)
+        except tk.TclError:
+            pass
+        tk.Label(cover, text=(
+            "若提示不安全：点「高级」再点「继续前往」，然后允许摄像头。不要用微信。\n"
+            f"第二步    回到这里按空格。手机对准屏幕上的 {layout.per_frame} 个二维码，直到手机显示完成。"),
+                 bg="white", font=("Microsoft YaHei", 16), justify="center").pack(pady=8)
+        overlay.append(cover)
 
     def submit():
         queue.append(pool.submit(_worker_render, st["next"]))
@@ -356,12 +387,18 @@ def play(container: bytes, layout: Layout, fps: float, start: int):
             delay = 0
         root.after(int(delay * 1000), tick)
 
-    def toggle(_):
+    def on_space(_):
+        if overlay:
+            overlay.pop().destroy()
+            st["paused"] = False
+            st["due"] = time.perf_counter()
+            return
         st["paused"] = not st["paused"]
         st["due"] = time.perf_counter()
 
     root.bind("<Escape>", lambda _: root.destroy())
-    root.bind("<space>", toggle)
+    root.bind_all("<KeyRelease-space>", on_space)
+    root.focus_force()
     root.after(200, tick)
     try:
         root.mainloop()
@@ -380,6 +417,7 @@ def main(argv=None):
     ap.add_argument("--grid", default="2x1", help="每屏二维码数量，列x行（默认 2x1）")
     ap.add_argument("--fps", type=float, default=10, help="每秒切换几屏（默认 10）")
     ap.add_argument("--start", type=int, default=0, help="从第几个包开始播；补录时填上次退出时显示的包数，只播新的修复包")
+    ap.add_argument("--hint", default="", help="开播前显示的提示。有内容时先展示说明，按空格才开始播放")
     args = ap.parse_args(argv)
     cols, rows = (int(x) for x in args.grid.lower().split("x"))
     try:
@@ -399,7 +437,7 @@ def main(argv=None):
     print(f"二维码 v{args.qr_version}-{args.ecc}，每屏 {layout.per_frame} 个，每个装 {layout.block_size} 字节，"
           f"{args.fps:g} 屏/秒，约 {fmt_size(rate)}/s")
     print(f"共 {enc.k} 个源块，不丢帧约 {fmt_duration(enc.k / layout.per_frame / args.fps)}；建议录到进度 130% 以上")
-    last = play(container, layout, args.fps, args.start)
+    last = play(container, layout, args.fps, args.start, args.hint)
     print(f"已播放到第 {last} 个包；如需补录：python qrsend.py ... --start {last}")
 
 

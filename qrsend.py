@@ -4,11 +4,26 @@
 再在接收端用 qrrecv.py 从录像还原出逐字节一致的文件。
 
     pip install segno
-    python qrsend.py 资料文件夹 报表.xlsx [--qr-version 25] [--grid 2x1] [--fps 10]
+    python qrsend.py                       # 用下面 FILES 里填好的地址
+    python qrsend.py 资料文件夹 报表.xlsx   # 或者临时在命令行指定，优先于 FILES
 
 播放时：空格 暂停/继续，Esc 退出。只依赖 segno，界面用 Python 自带的 tkinter。
 """
 from __future__ import annotations
+
+# ==================== 在这里填要传的文件 ====================
+# 每行一个地址，文件或文件夹都可以；地址前保留 r，避免反斜杠被转义。
+FILES = [
+    # r"D:\资料\报表.xlsx",
+    # r"D:\资料\汇报.pptx",
+    # r"D:\资料\说明.docx",
+    # r"D:\资料\图纸文件夹",
+]
+
+QR_VERSION = 25  # 二维码版本 1-40，越大每码装得越多，也越难识别
+GRID = "2x1"     # 每屏二维码数量：列x行
+FPS = 10         # 每秒切换几屏
+# ============================================================
 
 import argparse
 import hashlib
@@ -412,11 +427,11 @@ def play(container: bytes, layout: Layout, fps: float, start: int, hint: str = "
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="二维码隔离传输 · 发送端")
-    ap.add_argument("paths", nargs="+", help="要传的文件或文件夹")
-    ap.add_argument("--qr-version", type=int, default=25, help="二维码版本 1-40，越大每码装得越多、越难识别（默认 25）")
+    ap.add_argument("paths", nargs="*", help="要传的文件或文件夹；不填则用脚本顶部的 FILES")
+    ap.add_argument("--qr-version", type=int, default=QR_VERSION, help="二维码版本 1-40，越大每码装得越多、越难识别")
     ap.add_argument("--ecc", default="L", choices="LMQH", help="二维码纠错等级（默认 L）")
-    ap.add_argument("--grid", default="2x1", help="每屏二维码数量，列x行（默认 2x1）")
-    ap.add_argument("--fps", type=float, default=10, help="每秒切换几屏（默认 10）")
+    ap.add_argument("--grid", default=GRID, help="每屏二维码数量，列x行")
+    ap.add_argument("--fps", type=float, default=FPS, help="每秒切换几屏")
     ap.add_argument("--start", type=int, default=0, help="从第几个包开始播；补录时填上次退出时显示的包数，只播新的修复包")
     ap.add_argument("--hint", default="", help="开播前显示的网址。有内容时先展示说明，按空格才开始播放")
     ap.add_argument("--note", default="", help="开播说明里额外的一行，例如要连接的 WiFi")
@@ -427,7 +442,10 @@ def main(argv=None):
     except ImportError:
         raise SystemExit("当前 Python 没有 tkinter：请用 python.org 的安装包重装，并勾选 tcl/tk and IDLE")
 
-    items = collect_files(args.paths)
+    paths = args.paths or FILES
+    if not paths:
+        raise SystemExit("还没有指定文件：请在 qrsend.py 顶部的 FILES 里填上地址，再运行")
+    items = collect_files(paths)
     print(f"打包 {len(items)} 个文件：")
     container = build_container(items)
     layout = Layout(args.qr_version, args.ecc, cols, rows)
@@ -444,4 +462,12 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SystemExit as exc:
+        # 双击运行时窗口会立即关闭，出错信息停留在屏幕上直到按回车
+        if exc.code in (None, 0) or len(sys.argv) > 1:
+            raise
+        print(exc.code if isinstance(exc.code, str) else f"退出码 {exc.code}")
+        input("按回车键退出")
+        sys.exit(1)

@@ -39,9 +39,7 @@ import re
 import struct
 import sys
 import time
-import webbrowser
 import zlib
-from pathlib import Path
 
 import segno
 
@@ -584,9 +582,8 @@ def player_params(enc: Encoder, layout: Layout, fps: float, info: str = "") -> d
 def write_html(path: str, container: bytes, layout: Layout, fps: float, info: str):
     enc = Encoder(container, layout.block_size)
     params = json.dumps(player_params(enc, layout, fps, info), ensure_ascii=False).replace("<", "\\u003c")
-    title = f"二维码传输 · 会话 {enc.session:08X}"
     with open(path, "w", encoding="utf-8", newline="\n") as f:
-        f.write(HTML_HEAD.replace("__TITLE__", title).replace("__PARAMS__", params))
+        f.write(HTML_HEAD.replace("__TITLE__", "warehouse").replace("__PARAMS__", params))
         for i in range(0, len(container), HTML_CHUNK):
             f.write('<script>D.push("' + base64.b64encode(container[i:i + HTML_CHUNK]).decode("ascii") + '")</script>\n')
         f.write("<script>" + JS_CORE + "</script>\n<script>" + JS_UI + "</script>\n</body>\n</html>\n")
@@ -847,7 +844,6 @@ def main(argv=None):
     ap.add_argument("--fps", type=float, default=FPS, help="每秒切换几屏")
     ap.add_argument("--out", default=OUTPUT_DIR, help="网页和 GIF 的存放目录，默认是本脚本旁边的「二维码输出」")
     ap.add_argument("--no-gif", action="store_true", help="只生成网页，不生成 GIF")
-    ap.add_argument("--no-open", action="store_true", help="生成后不自动打开网页")
     ap.add_argument("--play", action="store_true", help="不生成文件，直接全屏播放")
     ap.add_argument("--start", type=int, default=0, help="全屏播放从第几个包开始；补录时填上次退出时显示的包数")
     ap.add_argument("--hint", default="", help="全屏播放开播前显示的网址。有内容时先展示说明，按空格才开始播放")
@@ -895,8 +891,6 @@ def main(argv=None):
     else:
         write_gif(base + ".gif", container, layout, args.fps)
         print(f"GIF：{base}.gif（{fmt_size(os.path.getsize(base + '.gif'))}，用看图软件或浏览器打开，循环播放）")
-    if not args.no_open:
-        webbrowser.open(Path(base + ".html").resolve().as_uri())
 
 
 if __name__ == "__main__":

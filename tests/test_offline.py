@@ -95,6 +95,7 @@ def test_html_is_self_contained(tmp_path):
     path = tmp_path / "a.html"
     qrsend.write_html(str(path), container, layout, 10, "说明 </script> 不会截断页面")
     html = path.read_text(encoding="utf-8")
+    assert "<title>warehouse</title>" in html
     assert "http://" not in html and "https://" not in html and "src=" not in html
     assert html.count("</script>") == html.count("<script>")
     chunks = [line[len('<script>D.push("'):-len('")</script>')] for line in html.splitlines()

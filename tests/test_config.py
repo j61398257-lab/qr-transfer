@@ -6,7 +6,7 @@ import qrsend
 
 def run(tmp_path, *args):
     out = tmp_path / "输出"
-    qrsend.main(["--out", str(out), "--no-open", *args])
+    qrsend.main(["--out", str(out), *args])
     return sorted(p.name for p in out.iterdir())
 
 
